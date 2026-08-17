@@ -1,0 +1,13 @@
+# PlatformIO 构建缓存与依赖
+.pio/
+.pio-core/
+
+# 编辑器配置
+.vscode/
+
+# 操作系统文件
+.DS_Store
+Thumbs.db
+
+# 临时文件
+__temp_*.txt
