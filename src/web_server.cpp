@@ -4,6 +4,7 @@
  *
  * 路由列表：
  *   GET /          — 调试首页
+ *   GET /stream    — 逆时针 90° MJPEG 视频流
  *   GET /capture   — 本地拍照预览
  *   GET /seturl    — 设置 URL/Token 表单
  *   GET /upload    — 触发拍照上传
@@ -55,6 +56,11 @@ static void handleRoot() {
     "<p>WiFi: <b>" + String(wifiConnected ? "已连接" : "未连接") + "</b></p>"
     "<p>摄像头: <b>" + String(cameraReady ? "就绪" : "未就绪") + "</b></p>"
     "<hr>"
+    "<h3>实时预览（逆时针 90°）</h3>"
+    "<p>预览打开时其他 HTTP 命令暂停，关闭或离开页面后恢复。</p>"
+    "<img src='/stream' alt='ESP32-CAM 视频流' "
+    "style='display:block;max-width:100%;height:auto;border:1px solid #555'>"
+    "<hr>"
     "<h3>上传配置</h3>"
     "<p>URL: <code>" + (g_uploadUrl.length() > 0 ? g_uploadUrl : "(未设置)") + "</code></p>"
     "<p>Token: <b>" + String(g_uploadToken.length() > 0 ? "已设置" : "未设置") + "</b></p>"
@@ -97,7 +103,48 @@ static void handleCapture() {
   server.sendHeader("Access-Control-Allow-Origin", "*");
   server.send(200, "image/jpeg", "");
   server.sendContent((const char*)fb->buf, fb->len);
-  esp_camera_fb_return(fb);
+  releasePhoto(fb);
+}
+
+static void handleStream() {
+  if (!cameraReady) {
+    server.send(503, "text/plain", "Camera not ready");
+    return;
+  }
+
+  WiFiClient client = server.client();
+  client.setNoDelay(true);
+  client.print(
+      "HTTP/1.1 200 OK\r\n"
+      "Content-Type: multipart/x-mixed-replace; boundary=frame\r\n"
+      "Cache-Control: no-cache\r\n"
+      "Access-Control-Allow-Origin: *\r\n"
+      "Connection: close\r\n\r\n");
+
+  while (client.connected()) {
+    camera_fb_t* fb = takeStreamPhoto();
+    if (!fb) break;
+
+    char header[96];
+    int headerLength = snprintf(
+        header, sizeof(header),
+        "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %u\r\n\r\n",
+        static_cast<unsigned>(fb->len));
+
+    bool sent = headerLength > 0 &&
+                static_cast<size_t>(headerLength) < sizeof(header) &&
+                client.write(reinterpret_cast<const uint8_t*>(header),
+                             static_cast<size_t>(headerLength)) ==
+                    static_cast<size_t>(headerLength) &&
+                client.write(fb->buf, fb->len) == fb->len &&
+                client.write(reinterpret_cast<const uint8_t*>("\r\n"), 2) == 2;
+    releasePhoto(fb);
+
+    if (!sent) break;
+    delay(1);
+  }
+
+  client.stop();
 }
 
 static void handleSetUrl() {
@@ -201,7 +248,7 @@ static void handleHttpCmd() {
 
 static void handleNotFound() {
   server.send(404, "text/plain",
-              "Not Found\nUse /, /capture, /upload, /status, /cmd?c=...");
+              "Not Found\nUse /, /stream, /capture, /upload, /status, /cmd?c=...");
 }
 
 // ===========================
@@ -215,6 +262,7 @@ void startWebServer() {
   localIp = WiFi.localIP().toString();
 
   server.on("/",        HTTP_GET, handleRoot);
+  server.on("/stream",  HTTP_GET, handleStream);
   server.on("/capture", HTTP_GET, handleCapture);
   server.on("/seturl",  HTTP_GET, handleSetUrl);
   server.on("/upload",  HTTP_GET, handleUpload);
@@ -226,6 +274,7 @@ void startWebServer() {
 
   Serial.println("[WEB] Web 服务器已启动（端口 80）");
   Serial.println("[WEB] 调试页面: http://" + localIp + "/");
+  Serial.println("[WEB] 视频预览: http://" + localIp + "/stream");
   Serial.println("[WEB] 命令接口: http://" + localIp + "/cmd?c=R");
   Serial.println("[WEB] 拍照上传: http://" + localIp + "/upload");
 }
