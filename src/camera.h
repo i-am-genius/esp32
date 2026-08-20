@@ -9,6 +9,8 @@
 
 #include <esp_camera.h>
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 /**
  * @brief 初始化摄像头。
@@ -22,11 +24,50 @@
 bool initCamera();
 
 /**
- * @brief 拍摄一张照片，返回帧缓冲区指针。
+ * @brief 拍摄一张照片并自动逆时针旋转 90°。
  *
  * 拍照前会先丢弃若干旧帧以刷新曝光值。
- * 调用方用完后必须调用 esp_camera_fb_return(fb) 释放帧缓冲区。
+ * 内部自动将 JPEG 解码、旋转像素、重新编码。
+ * 调用方用完后必须调用 releasePhoto(fb) 释放帧缓冲区。
  *
- * @return camera_fb_t* 成功返回帧缓冲区指针；失败返回 nullptr
+ * 成功时只返回动态生成的旋转 JPEG 帧，失败时不会退回未旋转原图。
+ *
+ * @return camera_fb_t* 成功返回旋转帧缓冲区指针；失败返回 nullptr
  */
 camera_fb_t* takePhoto();
+
+/**
+ * @brief 获取一帧用于视频流的逆时针 90° 旋转 JPEG。
+ *
+ * 与 takePhoto() 不同，不在每帧前丢弃旧帧，避免降低视频帧率。
+ * 调用方用完后必须调用 releasePhoto(fb)。
+ *
+ * @return camera_fb_t* 成功返回旋转帧缓冲区指针；失败返回 nullptr
+ */
+camera_fb_t* takeStreamPhoto();
+
+/**
+ * @brief 释放 takePhoto() 返回的帧缓冲区。
+ *
+ * 只接受 takePhoto() 或 takeStreamPhoto() 返回的动态生成帧。
+ * 原始摄像头帧由 camera.cpp 内部直接归还给驱动，不会暴露给调用方。
+ *
+ * @param fb 帧缓冲区指针
+ */
+void releasePhoto(camera_fb_t* fb);
+
+/**
+ * @brief 将 JPEG 帧逆时针旋转 90°。
+ *
+ * 解码为 RGB888 → 旋转像素 → 重新编码为 JPEG。
+ * 需要约 2×width×height×3 字节 PSRAM（VGA 约 1.8MB）。
+ *
+ * @param jpgData 原始 JPEG 数据
+ * @param jpgLen  原始 JPEG 长度
+ * @param width   原始图像宽度
+ * @param height  原始图像高度
+ * @param outLen  [out] 输出 JPEG 长度
+ * @return 新的 JPEG 缓冲区（需 free()），失败返回 nullptr
+ */
+uint8_t* rotateJPEG90CCW(const uint8_t* jpgData, size_t jpgLen,
+                         uint16_t width, uint16_t height, size_t* outLen);

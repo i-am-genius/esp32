@@ -6,6 +6,88 @@
 #include "camera.h"
 #include "config.h"
 #include <Arduino.h>
+#include <img_converters.h>
+
+constexpr size_t rotatedRgbIndex90CCW(size_t oldX, size_t oldY,
+                                      size_t oldWidth, size_t oldHeight) {
+  return ((oldWidth - 1U - oldX) * oldHeight + oldY) * 3U;
+}
+
+static_assert(rotatedRgbIndex90CCW(0, 0, 3, 2) == 12,
+              "top-left must move to bottom-left");
+static_assert(rotatedRgbIndex90CCW(2, 0, 3, 2) == 0,
+              "top-right must move to top-left");
+static_assert(rotatedRgbIndex90CCW(0, 1, 3, 2) == 15,
+              "bottom-left must move to bottom-right");
+static_assert(rotatedRgbIndex90CCW(2, 1, 3, 2) == 3,
+              "bottom-right must move to top-right");
+
+namespace {
+constexpr uint8_t ROTATED_JPEG_QUALITY = 80;
+camera_fb_t* generatedFrame = nullptr;
+
+camera_fb_t* captureRotatedPhoto(bool discardStaleFrames) {
+  if (generatedFrame != nullptr) {
+    Serial.println("[CAM] 上一张旋转帧尚未释放");
+    return nullptr;
+  }
+
+  if (discardStaleFrames) {
+    for (int i = 0; i < 3; ++i) {
+      camera_fb_t* stale = esp_camera_fb_get();
+      if (stale) esp_camera_fb_return(stale);
+      delay(50);
+    }
+  }
+
+  camera_fb_t* source = esp_camera_fb_get();
+  if (!source) {
+    Serial.println("[CAM] 拍照失败");
+    return nullptr;
+  }
+
+  if (source->format != PIXFORMAT_JPEG) {
+    Serial.printf("[CAM] 不支持的源图像格式: %d\n", source->format);
+    esp_camera_fb_return(source);
+    return nullptr;
+  }
+
+  const uint16_t oldWidth = source->width;
+  const uint16_t oldHeight = source->height;
+  Serial.printf("[CAM] 拍照成功 %dx%d, %zu bytes\n",
+                oldWidth, oldHeight, source->len);
+
+  size_t rotatedLength = 0;
+  uint8_t* rotatedJpeg = rotateJPEG90CCW(
+      source->buf, source->len, oldWidth, oldHeight, &rotatedLength);
+  esp_camera_fb_return(source);
+
+  if (!rotatedJpeg) {
+    Serial.println("[CAM] 旋转失败");
+    return nullptr;
+  }
+
+  camera_fb_t* result =
+      static_cast<camera_fb_t*>(calloc(1, sizeof(camera_fb_t)));
+  if (!result) {
+    Serial.println("[CAM] 分配旋转帧结构失败");
+    free(rotatedJpeg);
+    return nullptr;
+  }
+
+  result->buf = rotatedJpeg;
+  result->len = rotatedLength;
+  result->width = oldHeight;
+  result->height = oldWidth;
+  result->format = PIXFORMAT_JPEG;
+  generatedFrame = result;
+
+  Serial.printf("[CAM] 旋转完成 %dx%d → %dx%d, %zu bytes\n",
+                oldWidth, oldHeight, result->width, result->height,
+                rotatedLength);
+  return result;
+}
+}  // namespace
 
 // ===========================
 // 摄像头初始化
@@ -70,23 +152,104 @@ bool initCamera() {
 }
 
 // ===========================
-// 拍照
+// 拍照（自动旋转 90° CCW）
 // ===========================
 camera_fb_t* takePhoto() {
-  // 丢弃旧帧，让 AEC/AWB 曝光更新
-  for (int i = 0; i < 3; i++) {
-    camera_fb_t* tmp = esp_camera_fb_get();
-    if (tmp) esp_camera_fb_return(tmp);
-    delay(50);
+  return captureRotatedPhoto(true);
+}
+
+camera_fb_t* takeStreamPhoto() {
+  return captureRotatedPhoto(false);
+}
+
+// ===========================
+// 释放帧缓冲区（自动判断来源）
+// ===========================
+void releasePhoto(camera_fb_t* fb) {
+  if (!fb) return;
+  if (fb != generatedFrame) {
+    Serial.println("[CAM] 拒绝释放未知帧");
+    return;
   }
 
-  camera_fb_t* fb = esp_camera_fb_get();
-  if (!fb) {
-    Serial.println("[CAM] 拍照失败");
+  generatedFrame = nullptr;
+  free(fb->buf);
+  free(fb);
+}
+
+// ===========================
+// JPEG 逆时针旋转 90°
+// ===========================
+uint8_t* rotateJPEG90CCW(const uint8_t* jpgData, size_t jpgLen,
+                         uint16_t width, uint16_t height, size_t* outLen) {
+  if (outLen) *outLen = 0;
+  if (!jpgData || jpgLen == 0 || !outLen || width == 0 || height == 0) {
+    Serial.println("[CAM] 无效的旋转参数");
     return nullptr;
   }
 
-  Serial.printf("[CAM] 拍照成功 %dx%d, %zu bytes\n",
-                fb->width, fb->height, fb->len);
-  return fb;
+  if (static_cast<size_t>(width) > SIZE_MAX / static_cast<size_t>(height)) {
+    Serial.println("[CAM] 图像尺寸溢出");
+    return nullptr;
+  }
+
+  size_t pixelCount = static_cast<size_t>(width) * height;
+  if (pixelCount > SIZE_MAX / 3U) {
+    Serial.println("[CAM] RGB 缓冲区尺寸溢出");
+    return nullptr;
+  }
+
+  // 1. 在 PSRAM 中分配 RGB 缓冲区
+  size_t rgbLen = pixelCount * 3U;
+  uint8_t* rgbBuf = (uint8_t*)ps_malloc(rgbLen);
+  if (!rgbBuf) {
+    Serial.printf("[CAM] RGB 缓冲区分配失败 (%zu bytes)\n", rgbLen);
+    return nullptr;
+  }
+
+  // 2. 解码 JPEG → RGB888
+  if (!fmt2rgb888(jpgData, jpgLen, PIXFORMAT_JPEG, rgbBuf)) {
+    Serial.println("[CAM] JPEG 解码失败");
+    free(rgbBuf);
+    return nullptr;
+  }
+
+  // 3. 旋转像素（逆时针 90°）
+  //    src(W×H) → dst(H×W)
+  //    dst[y*(H*3) + x*3 + c] = src[(W-1-x)*(W*3) + y*3 + c]
+  uint16_t newW = height;
+  uint16_t newH = width;
+  size_t rotRgbLen = rgbLen;
+  uint8_t* rotRgb = (uint8_t*)ps_malloc(rotRgbLen);
+  if (!rotRgb) {
+    Serial.printf("[CAM] 旋转缓冲区分配失败 (%zu bytes)\n", rotRgbLen);
+    free(rgbBuf);
+    return nullptr;
+  }
+
+  for (size_t oldY = 0; oldY < height; ++oldY) {
+    for (size_t oldX = 0; oldX < width; ++oldX) {
+      size_t srcIdx = (oldY * width + oldX) * 3U;
+      size_t dstIdx = rotatedRgbIndex90CCW(oldX, oldY, width, height);
+      rotRgb[dstIdx]     = rgbBuf[srcIdx];
+      rotRgb[dstIdx + 1] = rgbBuf[srcIdx + 1];
+      rotRgb[dstIdx + 2] = rgbBuf[srcIdx + 2];
+    }
+  }
+  free(rgbBuf);
+  rgbBuf = nullptr;
+
+  // 4. 重新编码为 JPEG
+  uint8_t* jpgOut = nullptr;
+  size_t jpgOutLen = 0;
+  if (!fmt2jpg(rotRgb, rotRgbLen, newW, newH, PIXFORMAT_RGB888,
+               ROTATED_JPEG_QUALITY, &jpgOut, &jpgOutLen)) {
+    Serial.println("[CAM] JPEG 重编码失败");
+    free(rotRgb);
+    return nullptr;
+  }
+
+  free(rotRgb);
+  *outLen = jpgOutLen;
+  return jpgOut;
 }
