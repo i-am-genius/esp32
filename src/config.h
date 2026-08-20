@@ -33,7 +33,7 @@ const char *const WIFI_PASSWORD = "123456789";
 // ===========================
 // 摄像头参数
 // ===========================
-#define CAM_FRAME_SIZE FRAMESIZE_VGA // 640×480
+#define CAM_FRAME_SIZE FRAMESIZE_SVGA // 800×600，旋转后 600×800
 #define CAM_JPEG_QUALITY 12          // 0-63，越小越清晰
 #define CAM_XCLK_HZ 16000000         // 16 MHz
 
