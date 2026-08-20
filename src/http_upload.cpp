@@ -178,12 +178,10 @@ bool captureAndUpload() {
   }
 
   g_captureBusy = true;
-  LED_ON();
 
   camera_fb_t* fb = takePhoto();
   if (!fb) {
     g_captureBusy = false;
-    LED_OFF();
     return false;
   }
 
@@ -194,9 +192,8 @@ bool captureAndUpload() {
     Serial.printf("[CAM] 不支持的图像格式: %d\n", fb->format);
   }
 
-  esp_camera_fb_return(fb);
+  releasePhoto(fb);
   g_captureBusy = false;
-  LED_OFF();
 
   Serial.println(ok ? "[CTRL] 拍照上传成功！" : "[CTRL] 拍照上传失败！");
   return ok;

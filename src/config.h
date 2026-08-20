@@ -27,8 +27,8 @@
 // WiFi 配置
 // 固定静态 IP 172.20.10.4，与 ESP8266 侧 ESP32_CAM_HOST 保持一致
 // ===========================
-const char *WIFI_SSID = "somebody的iPhone";
-const char *WIFI_PASSWORD = "20040000";
+const char *const WIFI_SSID = "NaHS";
+const char *const WIFI_PASSWORD = "123456789";
 
 // 静态 IP 配置（iPhone 热点网段: 网关 172.20.10.1, 掩码 /28）
 const IPAddress CAM_LOCAL_IP(172, 20, 10, 4);
@@ -48,5 +48,3 @@ const IPAddress CAM_DNS2(8, 8, 8, 8);
 // LED 指示灯（Ai-Thinker ESP32-CAM 闪光灯 = GPIO4）
 // ===========================
 #define LED_PIN 4
-#define LED_ON() digitalWrite(LED_PIN, HIGH)
-#define LED_OFF() digitalWrite(LED_PIN, LOW)

@@ -54,6 +54,9 @@ uint32_t g_noiseCount = 0;
 // setup
 // ===========================
 void setup() {
+  digitalWrite(LED_PIN, LOW);
+  pinMode(LED_PIN, OUTPUT);
+
   Serial.begin(115200);
   Serial.setDebugOutput(true);
   delay(500);
@@ -64,10 +67,6 @@ void setup() {
   Serial.println("  命令: U<url>  K<token>  C(拍照)  Z<zone>  T<type>  S(停止)  R(状态)");
   Serial.println("========================================");
   Serial.flush();
-
-  // LED 初始化
-  pinMode(LED_PIN, OUTPUT);
-  LED_OFF();
 
   // 设备 ID（基于 MAC 地址）
   uint64_t mac = ESP.getEfuseMac();
@@ -98,12 +97,6 @@ void setup() {
 
   // Web 服务器（WiFi 未连接时会在 loop 中补启动）
   startWebServer();
-
-  // 启动指示：快闪 3 次
-  for (int i = 0; i < 3; i++) {
-    LED_ON();  delay(100);
-    LED_OFF(); delay(100);
-  }
 
   // 就绪摘要
   Serial.println("\n[READY] 等待指令...");
@@ -154,17 +147,6 @@ void loop() {
 
   // 串口命令（USB 调试）
   pollSerial();
-
-  // 心跳 LED（慢闪=待机，常亮=忙碌）
-  static unsigned long lastLedToggle = 0;
-  if (!g_captureBusy) {
-    if (now - lastLedToggle >= 2000UL) {
-      lastLedToggle = now;
-      static bool ledState = false;
-      ledState = !ledState;
-      digitalWrite(LED_PIN, ledState ? HIGH : LOW);
-    }
-  }
 
   delay(5);  // yield to WiFi stack
 }
