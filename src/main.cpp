@@ -131,8 +131,9 @@ void loop() {
       if (!wifiConnected) {
         wifiConnected = true;
         localIp = WiFi.localIP().toString();
-        Serial.printf("[WIFI] 已重新连接，IP: %s，RSSI: %d dBm\n",
-                      localIp.c_str(), WiFi.RSSI());
+        String gateway = WiFi.gatewayIP().toString();
+        Serial.printf("[WIFI] 已重新连接，DHCP IP: %s，网关: %s，RSSI: %d dBm\n",
+                      localIp.c_str(), gateway.c_str(), WiFi.RSSI());
       }
     }
   }

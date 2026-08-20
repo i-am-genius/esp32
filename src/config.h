@@ -2,7 +2,7 @@
  * @file config.h
  * @brief ESP32-CAM 项目全局配置
  *
- * 包含 WiFi 凭证、静态 IP、摄像头型号选择、参数及 LED 宏定义。
+ * 包含 WiFi 凭证、摄像头型号选择及参数定义。
  * 修改此文件来适配不同的部署环境，不建议将密码提交到版本库。
  */
 
@@ -25,17 +25,10 @@
 
 // ===========================
 // WiFi 配置
-// 固定静态 IP 172.20.10.4，与 ESP8266 侧 ESP32_CAM_HOST 保持一致
+// IP、网关、DNS 均由路由器 DHCP 自动分配
 // ===========================
 const char *const WIFI_SSID = "NaHS";
 const char *const WIFI_PASSWORD = "123456789";
-
-// 静态 IP 配置（iPhone 热点网段: 网关 172.20.10.1, 掩码 /28）
-const IPAddress CAM_LOCAL_IP(172, 20, 10, 4);
-const IPAddress CAM_GATEWAY(172, 20, 10, 1);
-const IPAddress CAM_SUBNET(255, 255, 255, 240);
-const IPAddress CAM_DNS1(172, 20, 10, 1);
-const IPAddress CAM_DNS2(8, 8, 8, 8);
 
 // ===========================
 // 摄像头参数

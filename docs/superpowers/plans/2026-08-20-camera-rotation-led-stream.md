@@ -332,7 +332,7 @@ Expected: one stream route, the declared/defined capture API, and the MJPEG resp
 
 - [ ] **Step 5: Perform hardware acceptance checks**
 
-After flashing, open `http://172.20.10.4/` and confirm the page shows a 480×640 CCW-rotated stream. Close the page or stop the stream request, then confirm `/cmd?c=R`, `/capture`, and `/upload` respond again. Confirm GPIO4 never lights after `setup()` begins.
+After flashing, read the DHCP address from the serial log, open `http://<串口输出的IP>/`, and confirm the page shows a 480×640 CCW-rotated stream. Close the page or stop the stream request, then confirm `/cmd?c=R`, `/capture`, and `/upload` respond again. Confirm GPIO4 never lights after `setup()` begins.
 
 - [ ] **Step 6: Commit the stream preview**
 

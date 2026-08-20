@@ -10,7 +10,7 @@ ESP32-CAM 拍照上传固件，适配 **Ai-Thinker ESP32-CAM**（OV3660 / OV2640
 ```
 
 - ESP8266 通过 HTTP `/cmd` 接口向 ESP32-CAM 发送命令，无需额外串口接线
-- ESP32-CAM 使用固定静态 IP `172.20.10.4`，ESP8266 侧写死此地址进行通信
+- ESP32-CAM 使用 DHCP 获取地址；从 115200 波特率串口日志读取当前 IP
 
 ## HTTP 命令接口
 
@@ -25,6 +25,7 @@ ESP32-CAM 拍照上传固件，适配 **Ai-Thinker ESP32-CAM**（OV3660 / OV2640
 | `GET /cmd?c=S` | 停止 |
 | `GET /upload` | 拍照+上传（返回详细 JSON）|
 | `GET /capture` | 本地拍照预览 |
+| `GET /stream` | 逆时针旋转 90° 的 MJPEG 视频流 |
 | `GET /status` | 完整状态 JSON |
 | `GET /` | 调试 Web 面板 |
 
@@ -59,12 +60,12 @@ ESP32CAM/
 ├── include/
 │   └── camera_pins.h       # 各型号摄像头引脚定义
 ├── src/
-│   ├── config.h            # WiFi / IP / 摄像头参数
+│   ├── config.h            # WiFi / 摄像头参数
 │   ├── main.cpp            # setup() / loop() 入口
 │   ├── camera.cpp/.h       # 摄像头初始化与拍照
 │   ├── http_upload.cpp/.h  # HTTP multipart 上传
 │   ├── serial_cmd.cpp/.h   # 串口命令解析（噪声过滤）
-│   ├── wifi_manager.cpp/.h # WiFi 连接与静态 IP
+│   ├── wifi_manager.cpp/.h # WiFi 扫描、DHCP 与重连
 │   └── web_server.cpp/.h   # 本地 HTTP 服务器路由
 ├── doc/
 │   └── app_httpd.cpp       # 参考：ESP-IDF 风格 httpd（未编译）
@@ -77,7 +78,7 @@ ESP32CAM/
 - 开发板：Ai-Thinker ESP32-CAM
 - 传感器：OV3660（3MP）或 OV2640（2MP）
 - PSRAM：必须开启（4MB PSRAM 板）
-- 闪光灯 / 心跳 LED：GPIO4
+- GPIO4 闪光灯：固件中保持禁用
 
 ## 编译烧录
 
@@ -102,5 +103,4 @@ pio device monitor
 ```cpp
 inline const char* WIFI_SSID     = "your_ssid";
 inline const char* WIFI_PASSWORD = "your_password";
-inline IPAddress   CAM_LOCAL_IP(172, 20, 10, 4);  // 静态 IP
 ```
