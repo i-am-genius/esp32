@@ -37,19 +37,24 @@ bool initCamera();
 camera_fb_t* takePhoto();
 
 /**
- * @brief 获取一帧用于视频流的逆时针 90° 旋转 JPEG。
+ * @brief 获取一帧用于视频流的原始 JPEG。
  *
- * 与 takePhoto() 不同，不在每帧前丢弃旧帧，避免降低视频帧率。
- * 调用方用完后必须调用 releasePhoto(fb)。
+ * 视频流由浏览器使用 CSS 逆时针旋转，避免 ESP32 每帧解码和重编码。
+ * 调用方用完后必须调用 releaseStreamPhoto(fb) 归还相机驱动。
  *
- * @return camera_fb_t* 成功返回旋转帧缓冲区指针；失败返回 nullptr
+ * @return camera_fb_t* 成功返回相机帧缓冲区指针；失败返回 nullptr
  */
 camera_fb_t* takeStreamPhoto();
 
 /**
+ * @brief 归还 takeStreamPhoto() 获取的原始相机帧。
+ */
+void releaseStreamPhoto(camera_fb_t* fb);
+
+/**
  * @brief 释放 takePhoto() 返回的帧缓冲区。
  *
- * 只接受 takePhoto() 或 takeStreamPhoto() 返回的动态生成帧。
+ * 只接受 takePhoto() 返回的动态生成帧。
  * 原始摄像头帧由 camera.cpp 内部直接归还给驱动，不会暴露给调用方。
  *
  * @param fb 帧缓冲区指针
@@ -59,8 +64,8 @@ void releasePhoto(camera_fb_t* fb);
 /**
  * @brief 将 JPEG 帧逆时针旋转 90°。
  *
- * 解码为 RGB888 → 旋转像素 → 重新编码为 JPEG。
- * 需要约 2×width×height×3 字节 PSRAM（VGA 约 1.8MB）。
+ * 解码为 RGB565 → 旋转像素 → 重新编码为 JPEG。
+ * 需要约 2×width×height×2 字节 PSRAM（XGA 约 3MB）。
  *
  * @param jpgData 原始 JPEG 数据
  * @param jpgLen  原始 JPEG 长度

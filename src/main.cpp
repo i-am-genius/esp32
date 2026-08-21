@@ -54,8 +54,10 @@ uint32_t g_noiseCount = 0;
 // setup
 // ===========================
 void setup() {
+#if LED_PIN >= 0
   digitalWrite(LED_PIN, LOW);
   pinMode(LED_PIN, OUTPUT);
+#endif
 
   Serial.begin(115200);
   Serial.setDebugOutput(true);
@@ -77,7 +79,10 @@ void setup() {
 
   // PSRAM 检查
   if (psramFound()) {
-    Serial.printf("[HW] PSRAM: %d MB\n", ESP.getPsramSize() / (1024 * 1024));
+    const uint32_t psramBytes = ESP.getPsramSize();
+    const uint32_t psramMiB =
+        (psramBytes + (1024U * 1024U - 1U)) / (1024U * 1024U);
+    Serial.printf("[HW] PSRAM: %u bytes (%u MB)\n", psramBytes, psramMiB);
   } else {
     Serial.println("[HW] *** 未检测到 PSRAM！图像质量将降级 ***");
   }

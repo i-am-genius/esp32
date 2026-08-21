@@ -50,16 +50,17 @@ static void handleRoot() {
     "button{padding:10px 20px;margin:5px 0;background:#080;color:#fff;border:none;cursor:pointer}"
     "hr{border-color:#444}"
     "code{background:#333;padding:2px 6px;border-radius:3px}"
+    ".stream-wrap{position:relative;width:100%;max-width:600px;aspect-ratio:3/4;overflow:hidden;background:#000;border:1px solid #555}"
+    ".stream-wrap img{position:absolute;width:133.333%;max-width:none;height:auto;left:50%;top:50%;transform:translate(-50%,-50%) rotate(-90deg)}"
     "</style></head><body>"
     "<h1>ESP32-CAM 拍照上传 (V3 WiFi HTTP)</h1>"
     "<p>IP: <b>" + localIp + "</b></p>"
     "<p>WiFi: <b>" + String(wifiConnected ? "已连接" : "未连接") + "</b></p>"
     "<p>摄像头: <b>" + String(cameraReady ? "就绪" : "未就绪") + "</b></p>"
     "<hr>"
-    "<h3>实时预览（逆时针 90°）</h3>"
+    "<h3>实时预览（前端逆时针 90°）</h3>"
     "<p>预览打开时其他 HTTP 命令暂停，关闭或离开页面后恢复。</p>"
-    "<img src='/stream' alt='ESP32-CAM 视频流' "
-    "style='display:block;max-width:100%;height:auto;border:1px solid #555'>"
+    "<div class='stream-wrap'><img src='/stream' alt='ESP32-CAM 视频流'></div>"
     "<hr>"
     "<h3>上传配置</h3>"
     "<p>URL: <code>" + (g_uploadUrl.length() > 0 ? g_uploadUrl : "(未设置)") + "</code></p>"
@@ -138,7 +139,7 @@ static void handleStream() {
                     static_cast<size_t>(headerLength) &&
                 client.write(fb->buf, fb->len) == fb->len &&
                 client.write(reinterpret_cast<const uint8_t*>("\r\n"), 2) == 2;
-    releasePhoto(fb);
+    releaseStreamPhoto(fb);
 
     if (!sent) break;
     delay(1);

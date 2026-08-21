@@ -8,23 +8,49 @@
 #include <Arduino.h>
 #include <img_converters.h>
 
-constexpr size_t rotatedRgbIndex90CCW(size_t oldX, size_t oldY,
-                                      size_t oldWidth, size_t oldHeight) {
-  return ((oldWidth - 1U - oldX) * oldHeight + oldY) * 3U;
+constexpr size_t rotatedPixelIndex90CCW(size_t oldX, size_t oldY,
+                                        size_t oldWidth, size_t oldHeight) {
+  return (oldWidth - 1U - oldX) * oldHeight + oldY;
 }
 
-static_assert(rotatedRgbIndex90CCW(0, 0, 3, 2) == 12,
+static_assert(rotatedPixelIndex90CCW(0, 0, 3, 2) == 4,
               "top-left must move to bottom-left");
-static_assert(rotatedRgbIndex90CCW(2, 0, 3, 2) == 0,
+static_assert(rotatedPixelIndex90CCW(2, 0, 3, 2) == 0,
               "top-right must move to top-left");
-static_assert(rotatedRgbIndex90CCW(0, 1, 3, 2) == 15,
+static_assert(rotatedPixelIndex90CCW(0, 1, 3, 2) == 5,
               "bottom-left must move to bottom-right");
-static_assert(rotatedRgbIndex90CCW(2, 1, 3, 2) == 3,
+static_assert(rotatedPixelIndex90CCW(2, 1, 3, 2) == 1,
               "bottom-right must move to top-right");
+
+#if defined(ESP32S3_CAM_TARGET)
+static_assert(CAM_CAPTURE_FRAME_SIZE == FRAMESIZE_SXGA,
+              "ESP32-S3 capture profile must use SXGA");
+#else
+static_assert(CAM_CAPTURE_FRAME_SIZE == FRAMESIZE_XGA,
+              "Ai-Thinker capture profile must remain XGA");
+#endif
 
 namespace {
 constexpr uint8_t ROTATED_JPEG_QUALITY = 80;
 camera_fb_t* generatedFrame = nullptr;
+bool dualQualityProfilesEnabled = false;
+
+bool applyCameraProfile(framesize_t frameSize, int jpegQuality) {
+  sensor_t* sensor = esp_camera_sensor_get();
+  if (!sensor) {
+    Serial.println("[CAM] 无法获取传感器配置");
+    return false;
+  }
+
+  int frameResult = sensor->set_framesize(sensor, frameSize);
+  int qualityResult = sensor->set_quality(sensor, jpegQuality);
+  if (frameResult != 0 || qualityResult != 0) {
+    Serial.printf("[CAM] 切换配置失败: frame=%d, quality=%d\n",
+                  frameResult, qualityResult);
+    return false;
+  }
+  return true;
+}
 
 camera_fb_t* captureRotatedPhoto(bool discardStaleFrames) {
   if (generatedFrame != nullptr) {
@@ -93,6 +119,8 @@ camera_fb_t* captureRotatedPhoto(bool discardStaleFrames) {
 // 摄像头初始化
 // ===========================
 bool initCamera() {
+  dualQualityProfilesEnabled = psramFound();
+
   camera_config_t config;
   config.ledc_channel   = LEDC_CHANNEL_0;
   config.ledc_timer     = LEDC_TIMER_0;
@@ -114,14 +142,14 @@ bool initCamera() {
   config.pin_reset      = RESET_GPIO_NUM;
   config.xclk_freq_hz   = CAM_XCLK_HZ;
   config.pixel_format   = PIXFORMAT_JPEG;
-  config.grab_mode      = CAMERA_GRAB_LATEST;
+  config.grab_mode      = CAMERA_GRAB_WHEN_EMPTY;
   config.fb_location    = CAMERA_FB_IN_PSRAM;
-  config.frame_size     = CAM_FRAME_SIZE;
-  config.jpeg_quality   = CAM_JPEG_QUALITY;
-  config.fb_count       = 2;
+  config.frame_size     = CAM_CAPTURE_FRAME_SIZE;
+  config.jpeg_quality   = CAM_CAPTURE_JPEG_QUALITY;
+  config.fb_count       = 1;
 
   // 无 PSRAM 时降级配置
-  if (!psramFound()) {
+  if (!dualQualityProfilesEnabled) {
     Serial.println("[CAM] 未检测到 PSRAM，降级到 QVGA + DRAM");
     config.frame_size  = FRAMESIZE_QVGA;
     config.fb_location = CAMERA_FB_IN_DRAM;
@@ -140,12 +168,20 @@ bool initCamera() {
   if (s->id.PID == OV3660_PID) {
     Serial.println("[CAM] 检测到: OV3660 (3MP)");
     s->set_vflip(s, 1);       // Ai-Thinker 板安装方向需要翻转
-    s->set_brightness(s, 1);
-    s->set_saturation(s, -2);
+    s->set_brightness(s, 0);
+    s->set_saturation(s, 0);
     s->set_whitebal(s, 1);
     s->set_aec2(s, 1);
   } else if (s->id.PID == OV2640_PID) {
     Serial.println("[CAM] 检测到: OV2640 (2MP)");
+  }
+  s->set_sharpness(s, 1);
+  s->set_ae_level(s, 0);
+
+  if (dualQualityProfilesEnabled &&
+      !applyCameraProfile(CAM_STREAM_FRAME_SIZE, CAM_STREAM_JPEG_QUALITY)) {
+    Serial.println("[CAM] 无法启用视频预览配置");
+    return false;
   }
 
   return true;
@@ -155,11 +191,35 @@ bool initCamera() {
 // 拍照（自动旋转 90° CCW）
 // ===========================
 camera_fb_t* takePhoto() {
-  return captureRotatedPhoto(true);
+  if (!dualQualityProfilesEnabled) {
+    return captureRotatedPhoto(true);
+  }
+
+  if (!applyCameraProfile(CAM_CAPTURE_FRAME_SIZE,
+                          CAM_CAPTURE_JPEG_QUALITY)) {
+    applyCameraProfile(CAM_STREAM_FRAME_SIZE, CAM_STREAM_JPEG_QUALITY);
+    return nullptr;
+  }
+
+  delay(100);
+  camera_fb_t* result = captureRotatedPhoto(true);
+
+  if (!applyCameraProfile(CAM_STREAM_FRAME_SIZE, CAM_STREAM_JPEG_QUALITY)) {
+    Serial.println("[CAM] 恢复视频预览配置失败");
+  }
+  return result;
 }
 
 camera_fb_t* takeStreamPhoto() {
-  return captureRotatedPhoto(false);
+  camera_fb_t* frame = esp_camera_fb_get();
+  if (!frame) {
+    Serial.println("[CAM] 视频流取帧失败");
+  }
+  return frame;
+}
+
+void releaseStreamPhoto(camera_fb_t* fb) {
+  if (fb) esp_camera_fb_return(fb);
 }
 
 // ===========================
@@ -194,21 +254,21 @@ uint8_t* rotateJPEG90CCW(const uint8_t* jpgData, size_t jpgLen,
   }
 
   size_t pixelCount = static_cast<size_t>(width) * height;
-  if (pixelCount > SIZE_MAX / 3U) {
+  if (pixelCount > SIZE_MAX / 2U) {
     Serial.println("[CAM] RGB 缓冲区尺寸溢出");
     return nullptr;
   }
 
-  // 1. 在 PSRAM 中分配 RGB 缓冲区
-  size_t rgbLen = pixelCount * 3U;
+  // 1. 在 PSRAM 中分配 RGB565 缓冲区
+  size_t rgbLen = pixelCount * 2U;
   uint8_t* rgbBuf = (uint8_t*)ps_malloc(rgbLen);
   if (!rgbBuf) {
     Serial.printf("[CAM] RGB 缓冲区分配失败 (%zu bytes)\n", rgbLen);
     return nullptr;
   }
 
-  // 2. 解码 JPEG → RGB888
-  if (!fmt2rgb888(jpgData, jpgLen, PIXFORMAT_JPEG, rgbBuf)) {
+  // 2. 解码 JPEG → RGB565
+  if (!jpg2rgb565(jpgData, jpgLen, rgbBuf, JPG_SCALE_NONE)) {
     Serial.println("[CAM] JPEG 解码失败");
     free(rgbBuf);
     return nullptr;
@@ -229,11 +289,11 @@ uint8_t* rotateJPEG90CCW(const uint8_t* jpgData, size_t jpgLen,
 
   for (size_t oldY = 0; oldY < height; ++oldY) {
     for (size_t oldX = 0; oldX < width; ++oldX) {
-      size_t srcIdx = (oldY * width + oldX) * 3U;
-      size_t dstIdx = rotatedRgbIndex90CCW(oldX, oldY, width, height);
+      size_t srcIdx = (oldY * width + oldX) * 2U;
+      size_t dstIdx =
+          rotatedPixelIndex90CCW(oldX, oldY, width, height) * 2U;
       rotRgb[dstIdx]     = rgbBuf[srcIdx];
       rotRgb[dstIdx + 1] = rgbBuf[srcIdx + 1];
-      rotRgb[dstIdx + 2] = rgbBuf[srcIdx + 2];
     }
   }
   free(rgbBuf);
@@ -242,7 +302,7 @@ uint8_t* rotateJPEG90CCW(const uint8_t* jpgData, size_t jpgLen,
   // 4. 重新编码为 JPEG
   uint8_t* jpgOut = nullptr;
   size_t jpgOutLen = 0;
-  if (!fmt2jpg(rotRgb, rotRgbLen, newW, newH, PIXFORMAT_RGB888,
+  if (!fmt2jpg(rotRgb, rotRgbLen, newW, newH, PIXFORMAT_RGB565,
                ROTATED_JPEG_QUALITY, &jpgOut, &jpgOutLen)) {
     Serial.println("[CAM] JPEG 重编码失败");
     free(rotRgb);
