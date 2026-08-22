@@ -1,6 +1,6 @@
 /**
  * @file serial_cmd.h
- * @brief 串口命令解析接口（USB 调试用）
+ * @brief ESP8266 拍照控制器串口命令解析接口
  *
  * 支持以下命令（大小写均可）：
  *   U<url>   — 设置上传 URL
@@ -14,14 +14,18 @@
 
 #pragma once
 
-#include <stdint.h>
+#include <Arduino.h>
+
+// 当前 Ai-Thinker ESP32-CAM 使用 UART0 RX(GPIO3) 接收 ESP8266 指令。
+// 如果迁移到 ESP32-S3 独立 UART，只需把该别名改为对应 HardwareSerial。
+#define COMMAND_SERIAL Serial
 
 /**
  * @brief 处理一条完整的串口命令。
  * @param cmd 命令字符串（null-terminated）
  * @param len 有效字节长度
  */
-void handleSerialCmd(const char* cmd, uint8_t len);
+void handleSerialCmd(const char* cmd, size_t len);
 
 /**
  * @brief 在 loop() 中调用，轮询串口并解析命令。

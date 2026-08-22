@@ -4,13 +4,13 @@
  */
 
 #include "serial_cmd.h"
-#include "http_upload.h"
 #include <Arduino.h>
 
 // 外部全局变量（定义在 main.cpp）
 extern bool     wifiConnected;
 extern bool     cameraReady;
 extern bool     g_captureBusy;
+extern bool     g_capturePending;
 extern bool     serverStarted;
 extern String   g_uploadUrl;
 extern String   g_uploadToken;
@@ -20,10 +20,10 @@ extern String   localIp;
 
 // 串口命令缓冲（URL 可能较长）
 static char    g_cmdBuf[512];
-static uint8_t g_cmdLen = 0;
+static size_t  g_cmdLen = 0;
 
 // 噪声字节计数
-static uint32_t g_noiseCount = 0;
+extern uint32_t g_noiseCount;
 
 // ===========================
 // 有效命令起始字符检测
@@ -37,18 +37,28 @@ static bool isValidCmdStart(char c) {
 // ===========================
 // 命令处理
 // ===========================
-void handleSerialCmd(const char* cmd, uint8_t len) {
+void handleSerialCmd(const char* cmd, size_t len) {
   if (len == 0) return;
   char c = (char)toupper((unsigned char)cmd[0]);
 
   switch (c) {
     case 'C':
-      Serial.println("[CMD] 拍照上传 (C)");
-      captureAndUpload();
+      if (g_capturePending || g_captureBusy) {
+        Serial.println("[CMD] 拍照任务忙，忽略 C");
+      } else if (!wifiConnected || !cameraReady) {
+        Serial.println("[CMD] WiFi 或摄像头未就绪，忽略 C");
+      } else if (g_uploadUrl.length() == 0 || g_uploadToken.length() == 0) {
+        Serial.println("[CMD] URL/Token 不完整，忽略 C");
+      } else {
+        g_capturePending = true;
+        Serial.println("[CMD] 拍照任务已入队 (C)");
+      }
       break;
 
     case 'U':
-      if (len > 1) {
+      if (g_capturePending || g_captureBusy) {
+        Serial.println("[CMD] 拍照任务忙，忽略 URL 更新");
+      } else if (len > 1) {
         g_uploadUrl = String(cmd + 1);
         g_uploadUrl.trim();
         Serial.printf("[CMD] 上传 URL 已设置: %s\n", g_uploadUrl.c_str());
@@ -59,7 +69,9 @@ void handleSerialCmd(const char* cmd, uint8_t len) {
       break;
 
     case 'K':
-      if (len > 1) {
+      if (g_capturePending || g_captureBusy) {
+        Serial.println("[CMD] 拍照任务忙，忽略 Token 更新");
+      } else if (len > 1) {
         g_uploadToken = String(cmd + 1);
         g_uploadToken.trim();
         Serial.println("[CMD] 上传 Token 已设置");
@@ -115,8 +127,8 @@ void handleSerialCmd(const char* cmd, uint8_t len) {
 // 串口轮询（带噪声过滤）
 // ===========================
 void pollSerial() {
-  while (Serial.available() > 0) {
-    char ch = (char)Serial.read();
+  while (COMMAND_SERIAL.available() > 0) {
+    char ch = (char)COMMAND_SERIAL.read();
     unsigned char uc = (unsigned char)ch;
 
     // 过滤噪声：只接受可打印 ASCII 和换行符
@@ -157,7 +169,7 @@ void pollSerial() {
         g_cmdBuf[g_cmdLen++] = ch;
       }
     } else {
-      if (g_cmdLen < (uint8_t)(sizeof(g_cmdBuf) - 1)) {
+      if (g_cmdLen < sizeof(g_cmdBuf) - 1) {
         g_cmdBuf[g_cmdLen++] = ch;
       } else {
         g_cmdLen = 0;  // 缓冲区溢出，丢弃当前行

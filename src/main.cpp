@@ -1,13 +1,13 @@
 /**
  * @file main.cpp
- * @brief ESP32-CAM 追光系统主程序入口（V3 — WiFi HTTP 命令版）
+ * @brief ESP32-CAM 拍照上传节点
  *
  * 架构（与 ESP8266 侧 main.cpp 一致）：
- *   服务器 →(WebSocket)→ ESP8266 →(WiFi HTTP)→ ESP32-CAM →(HTTP)→ 服务器
+ *   服务器 →(WebSocket)→ ESP8266 →(UART)→ ESP32-CAM →(HTTP)→ 服务器
  *
  * 支持三种触发方式：
- *   1. WiFi HTTP 命令 (/cmd?c=...)  — 对接 ESP8266（主要方式）
- *   2. 串口命令 (U/K/C/Z/T/S/R)    — USB 调试
+ *   1. 串口命令 (U/K/C)             — 对接 ESP8266（正式方式）
+ *   2. WiFi HTTP 命令 (/cmd?c=...)  — 本地调试
  *   3. 本地 Web 调试页面            — 浏览器直接触发
  *
  * 模块分布：
@@ -36,6 +36,7 @@ bool    cameraReady   = false;
 bool    wifiConnected = false;
 bool    serverStarted = false;
 bool    g_captureBusy = false;
+bool    g_capturePending = false;
 String  localIp       = "";
 String  deviceId      = "";
 
@@ -50,6 +51,20 @@ String  g_trigger = "manual";
 // 噪声字节计数（由 serial_cmd.cpp 维护）
 uint32_t g_noiseCount = 0;
 
+static void processPendingCaptureTask() {
+  if (!g_capturePending || g_captureBusy || !wifiConnected || !cameraReady) return;
+
+  g_capturePending = false;
+  Serial.println("[TASK] 开始串口拍照任务");
+
+  bool ok = captureAndUpload();
+
+  // 一次性凭据用完立即清除，防止本地调试入口误复用旧任务。
+  g_uploadUrl = "";
+  g_uploadToken = "";
+  Serial.printf("[TASK] 拍照任务完成: %s\n", ok ? "success" : "failed");
+}
+
 // ===========================
 // setup
 // ===========================
@@ -62,8 +77,8 @@ void setup() {
   delay(500);
 
   Serial.println("\n\n========================================");
-  Serial.println("  ESP32-CAM 视界随光系统 V3 (WiFi HTTP)");
-  Serial.println("  架构: 服务器 → 8266 →(WiFi HTTP)→ ESP32-CAM →(HTTP)→ 服务器");
+  Serial.println("  ESP32-CAM 视界随光系统 V3 (UART Capture)");
+  Serial.println("  架构: 服务器 → 8266 →(UART)→ ESP32-CAM →(HTTP)→ 服务器");
   Serial.println("  命令: U<url>  K<token>  C(拍照)  Z<zone>  T<type>  S(停止)  R(状态)");
   Serial.println("========================================");
   Serial.flush();
@@ -104,8 +119,8 @@ void setup() {
   Serial.printf("  WiFi: %s，IP: %s\n",
                 wifiConnected ? "已连接" : "未连接",
                 localIp.length() > 0 ? localIp.c_str() : "(无)");
-  Serial.println("  - HTTP /cmd : ESP8266 WiFi 命令");
-  Serial.println("  - 串口      : U/K/C 命令（USB 调试）");
+  Serial.println("  - 串口      : ESP8266 U/K/C 正式拍照命令");
+  Serial.println("  - HTTP /cmd : 本地调试命令");
   if (wifiConnected) {
     Serial.println("  - 浏览器    : http://" + localIp + "/capture  预览");
     Serial.println("  - 浏览器    : http://" + localIp + "/  调试面板");
@@ -146,8 +161,11 @@ void loop() {
   // 处理 Web 请求
   handleWebServer();
 
-  // 串口命令（USB 调试）
+  // ESP8266 串口命令。
   pollSerial();
+
+  // C 命令只入队，避免在串口解析器内执行耗时上传。
+  processPendingCaptureTask();
 
   delay(5);  // yield to WiFi stack
 }
