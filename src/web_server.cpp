@@ -24,6 +24,7 @@ extern bool   cameraReady;
 extern bool   wifiConnected;
 extern bool   serverStarted;
 extern bool   g_captureBusy;
+extern bool   g_capturePending;
 extern String localIp;
 extern String g_uploadUrl;
 extern String g_uploadToken;
@@ -78,7 +79,7 @@ static void handleRoot() {
     "<p><a href='/status'>查看状态 (/status)</a></p>"
     "<p><a href='/cmd?c=R'>状态查询 (/cmd?c=R)</a></p>"
     "<hr>"
-    "<h3>HTTP 命令接口（供 ESP8266 调用）</h3>"
+    "<h3>HTTP 命令接口（本地调试）</h3>"
     "<p><code>GET /cmd?c=U&lt;url&gt;</code> — 设置上传 URL</p>"
     "<p><code>GET /cmd?c=K&lt;token&gt;</code> — 设置 Token</p>"
     "<p><code>GET /cmd?c=C</code> — 拍照上传</p>"
@@ -166,6 +167,11 @@ static void handleUpload() {
                 "{\"success\":false,\"error\":\"camera not ready\"}");
     return;
   }
+  if (g_capturePending || g_captureBusy) {
+    server.send(409, "application/json",
+                "{\"success\":false,\"error\":\"capture task pending\"}");
+    return;
+  }
   if (g_uploadUrl.length() == 0) {
     server.send(400, "application/json",
                 "{\"success\":false,\"error\":\"upload URL not set. GET /cmd?c=U<url> first\"}");
@@ -185,6 +191,7 @@ static void handleStatus() {
   json += ",\"wifi\":"   + String(wifiConnected  ? "true" : "false");
   json += ",\"camera\":" + String(cameraReady    ? "true" : "false");
   json += ",\"busy\":"   + String(g_captureBusy  ? "true" : "false");
+  json += ",\"pending\":" + String(g_capturePending ? "true" : "false");
   json += ",\"server\":" + String(serverStarted  ? "true" : "false");
   json += ",\"hasUrl\":" + String(g_uploadUrl.length()   > 0 ? "true" : "false");
   json += ",\"hasToken\":" + String(g_uploadToken.length() > 0 ? "true" : "false");
@@ -196,7 +203,7 @@ static void handleStatus() {
   server.send(200, "application/json", json);
 }
 
-// HTTP 命令接口 — 供 ESP8266 通过 WiFi 调用
+// HTTP 命令接口 — 仅用于本地调试
 // 用法: /cmd?c=R  /cmd?c=U<url>  /cmd?c=K<token>  /cmd?c=C
 static void handleHttpCmd() {
   if (!server.hasArg("c")) {
@@ -236,7 +243,7 @@ static void handleHttpCmd() {
   }
 
   // 其他命令直接执行
-  handleSerialCmd(buf, (uint8_t)len);
+  handleSerialCmd(buf, len);
 
   String json = "{\"ok\":true,\"cmd\":\"" + cmd + "\"";
   json += ",\"url\":\"" + g_uploadUrl + "\"";
@@ -267,7 +274,7 @@ void startWebServer() {
   server.on("/seturl",  HTTP_GET, handleSetUrl);
   server.on("/upload",  HTTP_GET, handleUpload);
   server.on("/status",  HTTP_GET, handleStatus);
-  server.on("/cmd",     HTTP_GET, handleHttpCmd);  // ESP8266 WiFi 命令接口
+  server.on("/cmd",     HTTP_GET, handleHttpCmd);  // 本地调试接口
   server.onNotFound(handleNotFound);
   server.begin();
   serverStarted = true;
